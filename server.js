@@ -1,87 +1,85 @@
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
-import postgres from '@prisma/orm-postgres/runtime';
-import { contractFromJson } from '@prisma/orm-postgres/static';
-import { ProxyAgent, fetch as undiciFetch } from 'undici';
-import schemaJson from './prisma/schema.json' with { type: 'json' };
 
 dotenv.config();
 
 const app = express();
+const PORT = Number(process.env.PORT) || 3000;
 
-const contract = contractFromJson(schemaJson);
-const prisma = postgres({
-  contract,
-  url: process.env.DATABASE_URL,
-});
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:3000,http://127.0.0.1:3000')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 
-app.use(cors());
-app.use(express.json());
+app.disable('x-powered-by');
 
-app.post('/api/lead', async (req, res) => {
-  const { name, contact, goal, comment, consent, website } = req.body;
-
-  if (website) return res.json({ ok: true }); // honeypot
-
-  if (!name || !contact || !consent) {
-    return res.status(400).json({ error: 'Заполните обязательные поля' });
-  }
-
-  // 1. Сохраняем заявку в базу — это обязательно
-  try {
-    await prisma.orm.public.Lead.create({
-      name,
-      contact,
-      goal,
-      comment,
-    });
-  } catch (e) {
-    console.error('DB ERROR:', e);
-    return res.status(500).json({ error: 'Ошибка базы данных' });
-  }
-
-  // 2. Telegram — только если задан прокси (локально или на сервере с прокси)
-  const proxyUrl = process.env.TELEGRAM_PROXY;
-
-  if (proxyUrl) {
-    try {
-      const text = `Новая заявка:\nИмя: ${name}\nКонтакт: ${contact}\nЦель: ${goal}\nКомментарий: ${comment || '—'}`;
-      const dispatcher = new ProxyAgent(proxyUrl);
-
-      const tgRes = await undiciFetch(
-        `https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            chat_id: process.env.TELEGRAM_CHAT_ID,
-            text,
-          }),
-          dispatcher,
-        }
-      );
-
-      const tgJson = await tgRes.json();
-      if (!tgJson.ok) {
-        console.error('TELEGRAM API ERROR:', tgJson);
-      }
-    } catch (e) {
-      // Заявка уже в базе — не роняем ответ из-за Telegram
-      console.error('TELEGRAM ERROR:', e);
+app.use(cors({
+  origin(origin, callback) {
+    // Requests without Origin are usually health checks or local command-line calls.
+    if (!origin || allowedOrigins.includes(origin)) {
+      return callback(null, true);
     }
-  } else {
-    console.log('Telegram: skipped (TELEGRAM_PROXY is not set)');
+
+    return callback(new Error('Origin is not allowed by CORS'));
+  },
+  methods: ['GET', 'POST', 'OPTIONS'],
+  allowedHeaders: ['Content-Type'],
+  optionsSuccessStatus: 204,
+}));
+
+app.use(express.json({ limit: '8kb' }));
+
+app.get('/health', (_req, res) => {
+  res.status(200).json({
+    ok: true,
+    service: 'history-tutor-backend',
+    mode: 'demo',
+  });
+});
+
+// Demo endpoint: intentionally does not store or forward names, contacts,
+// comments, IP addresses, or any other visitor-submitted personal data.
+app.post('/api/demo-lead', (req, res) => {
+  const goal = typeof req.body?.goal === 'string'
+    ? req.body.goal.trim().slice(0, 80)
+    : '';
+
+  // Do not log request bodies. The endpoint only acknowledges a demo interaction.
+  res.status(200).json({
+    ok: true,
+    demo: true,
+    received: Boolean(goal),
+    message: 'Демонстрационная отправка обработана. Данные не сохранялись.',
+  });
+});
+
+// The old endpoint accepted personal data and wrote it to the database / Telegram.
+// Disable it explicitly so old frontend versions cannot silently keep collecting it.
+app.post('/api/lead', (_req, res) => {
+  res.status(410).json({
+    ok: false,
+    error: 'Этот endpoint отключён в демо-режиме. Используйте /api/demo-lead.',
+  });
+});
+
+app.use((err, _req, res, _next) => {
+  if (err?.type === 'entity.too.large') {
+    return res.status(413).json({ ok: false, error: 'Слишком большой запрос.' });
   }
 
-  res.json({ ok: true });
+  if (err?.message === 'Origin is not allowed by CORS') {
+    return res.status(403).json({ ok: false, error: 'Origin is not allowed.' });
+  }
+
+  if (err instanceof SyntaxError && 'body' in err) {
+    return res.status(400).json({ ok: false, error: 'Некорректный JSON.' });
+  }
+
+  console.error('Request error:', err?.message || 'Unknown error');
+  return res.status(500).json({ ok: false, error: 'Внутренняя ошибка сервера.' });
 });
 
-const PORT = process.env.PORT || 3000;
-const server = app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Backend running on port ${PORT}`);
-});
-
-server.on('error', (err) => {
-  console.error('SERVER ERROR:', err);
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`History Tutor demo backend listening on port ${PORT}`);
 });
