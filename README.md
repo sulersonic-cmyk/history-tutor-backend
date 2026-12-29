@@ -1,6 +1,6 @@
 # History Tutor Backend — demo mode
 
-This branch changes the backend to a **non-collecting demo mode**.
+This branch changes the backend to a **non-collecting demo mode** and includes a Render Blueprint.
 
 ## What it does
 
@@ -14,23 +14,34 @@ This branch changes the backend to a **non-collecting demo mode**.
 
 The demo endpoint does **not** write visitor data to Neon, send anything to Telegram, or log request bodies. It does not collect names, phone numbers, email addresses, comments, or IP addresses in application code.
 
-This means the existing Neon database is not used by this demo backend. No database records are created or deleted.
+The existing Neon database is not used by this demo backend. No database records are created or deleted.
 
-## Render environment
+## Deploy on Render
 
-Set:
+The root `render.yaml` defines a Node web service:
 
-- `ALLOWED_ORIGINS` — comma-separated frontend origins, for example `https://your-site.vercel.app,http://localhost:3000`.
-- `PORT` is normally provided by Render automatically.
+- Build command: `npm ci`
+- Start command: `npm start`
+- Health check: `/health`
+- Node version: pinned in `.node-version` to `22.19.0`
+- Plan: Free
 
-No `DATABASE_URL`, Telegram token, chat ID, or Telegram proxy is required in demo mode.
+To deploy:
+
+1. Open Render Dashboard → **New** → **Blueprint**.
+2. Connect the GitHub repository `sulersonic-cmyk/history-tutor-backend`.
+3. Select branch `backend/demo-safe-mode` (after the PR branch is available).
+4. Render reads `render.yaml`. When prompted for `ALLOWED_ORIGINS`, enter the exact frontend origin, e.g. `https://your-site.vercel.app` (no trailing slash). For local testing, add `http://localhost:3000` separated by a comma.
+5. Review the Blueprint plan and deploy it. Render creates the service and assigns its own `https://<service-name>.onrender.com` URL.
+
+Do not set `DATABASE_URL` or Telegram credentials for this demo backend. Render provides `PORT` automatically.
 
 ## Test
 
-After deployment:
+After deployment, open:
 
-```bash
-curl https://YOUR-RENDER-SERVICE.onrender.com/health
+```
+https://YOUR-RENDER-SERVICE.onrender.com/health
 ```
 
 Expected response:
